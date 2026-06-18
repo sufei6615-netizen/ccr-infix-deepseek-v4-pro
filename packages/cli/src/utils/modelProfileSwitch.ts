@@ -1,5 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
+import { restartService } from ".";
+import { isServiceRunning } from "./processCheck";
 
 type RouterConfig = Record<string, string | number | undefined>;
 
@@ -113,5 +115,12 @@ export async function runModelProfileSwitch(profileName?: string): Promise<void>
     if (router[key] !== undefined) {
       console.log(`  ${key}: ${router[key]}`);
     }
+  }
+
+  if (isServiceRunning()) {
+    console.log("Restarting Claude Code Router to apply the new profile...");
+    await restartService();
+  } else {
+    console.log("Claude Code Router is not running. The profile will apply on next start.");
   }
 }
