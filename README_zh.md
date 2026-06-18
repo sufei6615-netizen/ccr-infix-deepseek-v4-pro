@@ -18,7 +18,7 @@
 
 ### 这个修改版的快速启动方式
 
-按 [README_INFIX_DEEPSEEK.md](README_INFIX_DEEPSEEK.md) 写入 Infix 专用配置，把 API key 放在本机环境变量 `ANTHROPIC_AUTH_TOKEN` 里，然后从你希望 Claude Code 工作的项目目录启动：
+按 [README_INFIX_DEEPSEEK.md](README_INFIX_DEEPSEEK.md) 写入 Infix 专用配置，把 API key 放在本机环境变量 `INFIX_API_KEY` 里，然后从你希望 Claude Code 工作的项目目录启动：
 
 ```powershell
 cd "D:\your-project"

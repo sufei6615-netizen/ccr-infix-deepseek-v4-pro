@@ -3,18 +3,39 @@
     {
       "name": "infix",
       "api_base_url": "https://proxy.infix-ai.xyz/v1/chat/completions",
-      "api_key": "$ANTHROPIC_AUTH_TOKEN",
+      "api_key": "$INFIX_API_KEY",
       "models": ["deepseek-v4-pro"],
       "transformer": {
         "use": [
           [
             "infix",
             {
+              "reasoningContentMode": "deepseek",
               "webToolsMode": "mcp",
               "replayPlaceholderReasoning": true,
               "stripBillingHeader": true,
               "maxOutputTokens": 32768,
               "defaultEffort": "max"
+            }
+          ]
+        ]
+      }
+    },
+    {
+      "name": "infix-opus",
+      "api_base_url": "https://proxy.infix-ai.xyz/v1/chat/completions",
+      "api_key": "$INFIX_API_KEY",
+      "models": ["anthropic/claude-opus-4-7"],
+      "transformer": {
+        "use": [
+          [
+            "infix",
+            {
+              "reasoningContentMode": "off",
+              "webToolsMode": "mcp",
+              "stripBillingHeader": true,
+              "maxOutputTokens": 32768,
+              "defaultEffort": "none"
             }
           ]
         ]
@@ -26,5 +47,35 @@
     "background": "infix,deepseek-v4-pro",
     "think": "infix,deepseek-v4-pro",
     "longContext": "infix,deepseek-v4-pro"
+  },
+  "activeModelProfile": "deepseek",
+  "ModelProfiles": {
+    "deepseek": {
+      "description": "Daily low-cost DeepSeek mode.",
+      "Router": {
+        "default": "infix,deepseek-v4-pro",
+        "background": "infix,deepseek-v4-pro",
+        "think": "infix,deepseek-v4-pro",
+        "longContext": "infix,deepseek-v4-pro"
+      }
+    },
+    "opus": {
+      "description": "Use Opus for main reasoning, keep background tasks on DeepSeek.",
+      "Router": {
+        "default": "infix-opus,anthropic/claude-opus-4-7",
+        "background": "infix,deepseek-v4-pro",
+        "think": "infix-opus,anthropic/claude-opus-4-7",
+        "longContext": "infix-opus,anthropic/claude-opus-4-7"
+      }
+    },
+    "opus-full": {
+      "description": "Use Opus for every Claude Code route.",
+      "Router": {
+        "default": "infix-opus,anthropic/claude-opus-4-7",
+        "background": "infix-opus,anthropic/claude-opus-4-7",
+        "think": "infix-opus,anthropic/claude-opus-4-7",
+        "longContext": "infix-opus,anthropic/claude-opus-4-7"
+      }
+    }
   }
 }

@@ -9,7 +9,9 @@ type ToolCall = {
   function?: {
     name?: string;
     arguments?: string;
+    [key: string]: any;
   };
+  [key: string]: any;
 };
 
 export class InfixTransformer implements Transformer {
@@ -22,11 +24,16 @@ export class InfixTransformer implements Transformer {
   private readonly stripBillingHeader: boolean;
   private readonly maxOutputTokens: number;
   private readonly defaultEffort?: string;
+  private readonly outputEffortEnabled: boolean;
+  private readonly reasoningContentMode: "deepseek" | "off";
 
   constructor(options?: TransformerOptions) {
     const mode = options?.webToolsMode ?? options?.webTools ?? "off";
     this.webToolsMode =
       mode === "mcp" || mode === "bash" ? mode : "off";
+    this.reasoningContentMode = this.parseReasoningContentMode(
+      options?.reasoningContentMode ?? options?.reasoningMode ?? "deepseek"
+    );
     this.replayPlaceholderReasoning =
       options?.replayPlaceholderReasoning !== false;
     this.stripBillingHeader = options?.stripBillingHeader !== false;
@@ -35,9 +42,13 @@ export class InfixTransformer implements Transformer {
       Number.isFinite(maxOutputTokens) && maxOutputTokens > 0
         ? maxOutputTokens
         : 32768;
-    const defaultEffort = options?.defaultEffort ?? options?.effort ?? "max";
+    const defaultEffort =
+      options?.defaultEffort ??
+      options?.effort ??
+      (this.reasoningContentMode === "deepseek" ? "max" : "none");
+    this.outputEffortEnabled = !this.isDisabledOption(defaultEffort);
     this.defaultEffort =
-      typeof defaultEffort === "string" && defaultEffort !== "none"
+      this.outputEffortEnabled && typeof defaultEffort === "string"
         ? defaultEffort
         : undefined;
   }
@@ -46,6 +57,8 @@ export class InfixTransformer implements Transformer {
     if (request.max_tokens && request.max_tokens > this.maxOutputTokens) {
       request.max_tokens = this.maxOutputTokens;
     }
+
+    this.normalizeOpenAIToolPayload(request);
 
     this.applyDefaultEffort(request);
 
@@ -58,6 +71,38 @@ export class InfixTransformer implements Transformer {
       this.injectLocalWebToolInstruction(request);
     }
 
+    if (this.reasoningContentMode === "deepseek") {
+      this.applyReasoningContentReplay(request);
+    } else {
+      this.stripReasoningContent(request);
+    }
+
+    delete (request as any).reasoning;
+    delete (request as any).thinking;
+    delete (request as any).enable_thinking;
+    delete (request as any).reasoning_effort;
+
+    return request;
+  }
+
+  private parseReasoningContentMode(value: unknown): "deepseek" | "off" {
+    if (this.isDisabledOption(value)) {
+      return "off";
+    }
+    return "deepseek";
+  }
+
+  private isDisabledOption(value: unknown): boolean {
+    if (value === false) {
+      return true;
+    }
+    if (typeof value !== "string") {
+      return false;
+    }
+    return ["off", "none", "false", "disabled"].includes(value.toLowerCase());
+  }
+
+  private applyReasoningContentReplay(request: UnifiedChatRequest) {
     for (const message of request.messages || []) {
       if (message.role !== "assistant") continue;
 
@@ -83,15 +128,133 @@ export class InfixTransformer implements Transformer {
         delete (message as any).reasoning;
       }
     }
+  }
 
-    delete (request as any).reasoning;
-    delete (request as any).thinking;
-    delete (request as any).enable_thinking;
+  private normalizeOpenAIToolPayload(request: UnifiedChatRequest) {
+    if (Array.isArray(request.tools)) {
+      request.tools = request.tools
+        .map((tool) => {
+          const fn = (tool as any)?.function || {};
+          const name = this.asNonEmptyString(fn.name || (tool as any)?.name);
+          if (!name) return undefined;
 
-    return request;
+          const parameters = this.normalizeToolParameters(
+            fn.parameters ?? (tool as any).input_schema ?? (tool as any).parameters
+          );
+
+          return {
+            type: "function" as const,
+            function: {
+              name,
+              description:
+                typeof fn.description === "string" ? fn.description : "",
+              parameters,
+            },
+          };
+        })
+        .filter((tool): tool is NonNullable<typeof tool> => Boolean(tool));
+    }
+
+    for (const message of request.messages || []) {
+      if (message.role === "tool" && typeof message.content !== "string") {
+        message.content =
+          message.content == null ? "" : JSON.stringify(message.content);
+      }
+
+      if (
+        message.role !== "assistant" ||
+        !Array.isArray((message as any).tool_calls)
+      ) {
+        continue;
+      }
+
+      const normalizedToolCalls = (message as any).tool_calls
+        .map((toolCall: ToolCall, index: number) =>
+          this.normalizeToolCall(toolCall, index)
+        )
+        .filter((toolCall: ToolCall | undefined): toolCall is ToolCall =>
+          Boolean(toolCall)
+        );
+
+      if (normalizedToolCalls.length) {
+        (message as any).tool_calls = normalizedToolCalls;
+      } else {
+        delete (message as any).tool_calls;
+      }
+    }
+  }
+
+  private normalizeToolCall(toolCall: ToolCall, index: number): ToolCall | undefined {
+    const fn = toolCall?.function || {};
+    const name = this.asNonEmptyString(fn.name || toolCall?.name);
+    if (!name) return undefined;
+
+    const rawArguments =
+      fn.arguments ??
+      toolCall?.arguments ??
+      toolCall?.input ??
+      fn.parameters ??
+      toolCall?.parameters;
+
+    return {
+      id:
+        this.asNonEmptyString(toolCall?.id) ||
+        `call_${Date.now()}_${index}`,
+      type: "function",
+      function: {
+        name,
+        arguments: this.stringifyToolArguments(rawArguments),
+      },
+    };
+  }
+
+  private stringifyToolArguments(value: unknown): string {
+    if (typeof value === "string") {
+      return value.length ? value : "{}";
+    }
+
+    if (value == null) {
+      return "{}";
+    }
+
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return "{}";
+    }
+  }
+
+  private normalizeToolParameters(value: unknown) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return {
+        type: "object" as const,
+        properties: {},
+      };
+    }
+
+    const schema = value as Record<string, any>;
+    return {
+      ...schema,
+      type: "object" as const,
+      properties:
+        schema.properties &&
+        typeof schema.properties === "object" &&
+        !Array.isArray(schema.properties)
+          ? schema.properties
+          : {},
+    };
+  }
+
+  private asNonEmptyString(value: unknown): string | undefined {
+    return typeof value === "string" && value.length ? value : undefined;
   }
 
   private applyDefaultEffort(request: UnifiedChatRequest) {
+    if (!this.outputEffortEnabled) {
+      delete (request as any).output_config;
+      return;
+    }
+
     const req = request as any;
     const existingEffort =
       req.output_config?.effort ||
@@ -167,7 +330,7 @@ export class InfixTransformer implements Transformer {
       this.webToolsMode === "mcp"
         ? [
             "Network access note for this route:",
-            "The built-in Claude Code WebSearch/WebFetch tools are unavailable with this DeepSeek route.",
+            "The built-in Claude Code WebSearch/WebFetch tools are unavailable with this Infix route.",
             "For web search or page fetching, use the local MCP tools from server ccr-local-web.",
             "Their Claude Code tool names are usually mcp__ccr-local-web__web_search and mcp__ccr-local-web__web_fetch.",
             "For current facts that need source checking, prefer mcp__ccr-local-web__web_research because it searches and fetches top pages together.",
@@ -176,7 +339,7 @@ export class InfixTransformer implements Transformer {
           ].join("\n")
         : [
             "Network access note for this route:",
-            "The built-in Claude Code WebSearch/WebFetch tools are unavailable with this DeepSeek route.",
+            "The built-in Claude Code WebSearch/WebFetch tools are unavailable with this Infix route.",
             "For web search or page fetching, use Bash with PowerShell Invoke-RestMethod/curl instead of calling WebSearch or WebFetch.",
           ].join("\n");
 
@@ -198,6 +361,10 @@ export class InfixTransformer implements Transformer {
   }
 
   async transformResponseOut(response: Response): Promise<Response> {
+    if (this.reasoningContentMode === "off") {
+      return response;
+    }
+
     const contentType = response.headers.get("Content-Type") || "";
     if (contentType.includes("application/json")) {
       const jsonResponse = await response.json();
@@ -394,8 +561,20 @@ export class InfixTransformer implements Transformer {
   private removeReasoningContent(message: any) {
     delete message.reasoning_content;
     delete message.reasoning;
+    delete message.thinking;
     if (message.provider_specific_fields) {
       delete message.provider_specific_fields.reasoning_content;
+      if (!Object.keys(message.provider_specific_fields).length) {
+        delete message.provider_specific_fields;
+      }
+    }
+  }
+
+  private stripReasoningContent(request: UnifiedChatRequest) {
+    for (const message of request.messages || []) {
+      if (message.role === "assistant") {
+        this.removeReasoningContent(message);
+      }
     }
   }
 

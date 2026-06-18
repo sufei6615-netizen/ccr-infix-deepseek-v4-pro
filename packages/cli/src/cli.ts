@@ -8,6 +8,7 @@ import {
   getServiceInfo,
 } from "./utils/processCheck";
 import { runModelSelector } from "./utils/modelSelector";
+import { runModelProfileSwitch } from "./utils/modelProfileSwitch";
 import { activateCommand } from "./utils/activateCommand";
 import { readConfigFile } from "./utils";
 import { version } from "../package.json";
@@ -31,6 +32,7 @@ const KNOWN_COMMANDS = [
   "statusline",
   "code",
   "model",
+  "switch",
   "preset",
   "install",
   "activate",
@@ -53,6 +55,7 @@ Commands:
   statusline    Integrated statusline
   code          Execute claude command
   model         Interactive model selection and configuration
+  switch        Switch between configured model profiles
   preset        Manage presets (export, install, list, delete)
   install       Install preset from GitHub marketplace
   activate      Output environment variables for shell integration
@@ -68,6 +71,7 @@ Examples:
   ccr code "Write a Hello World"
   ccr my-preset "Write a Hello World"    # Use preset configuration
   ccr model
+  ccr switch opus
   ccr preset export my-config            # Export current config as preset
   ccr preset install /path/to/preset     # Install a preset from directory
   ccr preset list                        # List all presets
@@ -264,6 +268,9 @@ async function main() {
     // ADD THIS CASE
     case "model":
       await runModelSelector();
+      break;
+    case "switch":
+      await runModelProfileSwitch(process.argv[3]);
       break;
     case "preset":
       await handlePresetCommand(process.argv.slice(3));

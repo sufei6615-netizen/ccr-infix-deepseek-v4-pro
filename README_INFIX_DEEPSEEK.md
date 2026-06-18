@@ -1,6 +1,6 @@
-# Claude Code Router for Infix + DeepSeek V4 Pro
+# Claude Code Router for Infix + DeepSeek V4 Pro / Opus
 
-This branch adds an `infix` transformer for Claude Code Router. It lets Claude Code use an OpenAI-compatible Infix endpoint with `deepseek-v4-pro` while preserving DeepSeek reasoning across tool calls.
+This branch adds an `infix` transformer for Claude Code Router. It lets Claude Code use an OpenAI-compatible Infix endpoint with `deepseek-v4-pro` while preserving DeepSeek reasoning across tool calls, and it can switch to Infix-hosted Opus profiles for harder work.
 
 ## What This Solves
 
@@ -20,7 +20,9 @@ The `infix` transformer:
 - Removes Anthropic-only thinking request fields before sending requests to the OpenAI-compatible endpoint.
 - Caps `max_tokens` to a configurable safety limit. This branch defaults to `32768`.
 - Sends `output_config.effort=max` by default for Infix DeepSeek V4 Pro.
+- Supports `reasoningContentMode=off` for non-DeepSeek models such as `anthropic/claude-opus-4-7`.
 - Optionally disables Claude Code's broken built-in `WebSearch`/`WebFetch` for this route and steers the model to local MCP web tools.
+- Adds model profiles so you can switch between DeepSeek, Opus, and Opus-full routes without hand-editing JSON.
 
 ## Configuration
 
@@ -41,18 +43,39 @@ Example:
     {
       "name": "infix",
       "api_base_url": "https://proxy.infix-ai.xyz/v1/chat/completions",
-      "api_key": "$ANTHROPIC_AUTH_TOKEN",
+      "api_key": "$INFIX_API_KEY",
       "models": ["deepseek-v4-pro"],
       "transformer": {
         "use": [
           [
             "infix",
             {
+              "reasoningContentMode": "deepseek",
               "webToolsMode": "mcp",
               "replayPlaceholderReasoning": true,
               "stripBillingHeader": true,
               "maxOutputTokens": 32768,
               "defaultEffort": "max"
+            }
+          ]
+        ]
+      }
+    },
+    {
+      "name": "infix-opus",
+      "api_base_url": "https://proxy.infix-ai.xyz/v1/chat/completions",
+      "api_key": "$INFIX_API_KEY",
+      "models": ["anthropic/claude-opus-4-7"],
+      "transformer": {
+        "use": [
+          [
+            "infix",
+            {
+              "reasoningContentMode": "off",
+              "webToolsMode": "mcp",
+              "stripBillingHeader": true,
+              "maxOutputTokens": 32768,
+              "defaultEffort": "none"
             }
           ]
         ]
@@ -65,6 +88,39 @@ Example:
     "think": "infix,deepseek-v4-pro",
     "longContext": "infix,deepseek-v4-pro",
     "longContextThreshold": 60000
+  },
+  "activeModelProfile": "deepseek",
+  "ModelProfiles": {
+    "deepseek": {
+      "description": "Daily low-cost DeepSeek mode.",
+      "Router": {
+        "default": "infix,deepseek-v4-pro",
+        "background": "infix,deepseek-v4-pro",
+        "think": "infix,deepseek-v4-pro",
+        "longContext": "infix,deepseek-v4-pro",
+        "longContextThreshold": 60000
+      }
+    },
+    "opus": {
+      "description": "Use Opus for main reasoning, keep background tasks on DeepSeek.",
+      "Router": {
+        "default": "infix-opus,anthropic/claude-opus-4-7",
+        "background": "infix,deepseek-v4-pro",
+        "think": "infix-opus,anthropic/claude-opus-4-7",
+        "longContext": "infix-opus,anthropic/claude-opus-4-7",
+        "longContextThreshold": 60000
+      }
+    },
+    "opus-full": {
+      "description": "Use Opus for every Claude Code route.",
+      "Router": {
+        "default": "infix-opus,anthropic/claude-opus-4-7",
+        "background": "infix-opus,anthropic/claude-opus-4-7",
+        "think": "infix-opus,anthropic/claude-opus-4-7",
+        "longContext": "infix-opus,anthropic/claude-opus-4-7",
+        "longContextThreshold": 60000
+      }
+    }
   }
 }
 ```
@@ -72,7 +128,7 @@ Example:
 Set your key outside the repository:
 
 ```powershell
-setx ANTHROPIC_AUTH_TOKEN "your-infix-api-key"
+setx INFIX_API_KEY "your-infix-api-key"
 ```
 
 Restart your terminal after `setx`.
@@ -81,6 +137,29 @@ Transformer options:
 
 - `maxOutputTokens`: caps oversized Claude Code `max_tokens` requests. The default is `32768`.
 - `defaultEffort`: defaults to `"max"` and is sent as `output_config.effort`. Set it to `"none"` if your provider rejects that field.
+- `reasoningContentMode`: use `"deepseek"` for models that require `reasoning_content` replay; use `"off"` for Opus or other models that should not receive DeepSeek-specific reasoning payloads.
+
+## Model Profiles
+
+List configured profiles:
+
+```powershell
+node "D:\path\to\claude-code-router\dist\cli.js" switch list
+```
+
+Switch profiles:
+
+```powershell
+node "D:\path\to\claude-code-router\dist\cli.js" switch deepseek
+node "D:\path\to\claude-code-router\dist\cli.js" switch opus
+node "D:\path\to\claude-code-router\dist\cli.js" switch opus-full
+```
+
+Profile behavior:
+
+- `deepseek`: all Claude Code routes use `deepseek-v4-pro`.
+- `opus`: main, thinking, and long-context routes use `anthropic/claude-opus-4-7`; background work stays on DeepSeek to control cost.
+- `opus-full`: every route uses `anthropic/claude-opus-4-7`.
 
 ## Local Web Tools
 
@@ -183,7 +262,7 @@ Do not commit real API keys. Keep keys in environment variables or a local ignor
 This repository intentionally uses:
 
 ```json
-"api_key": "$ANTHROPIC_AUTH_TOKEN"
+"api_key": "$INFIX_API_KEY"
 ```
 
 instead of a literal key.
